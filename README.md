@@ -232,6 +232,16 @@ Your game folder was never changed.
 | Something looks wrong after an update | Quit, delete `~/Library/Caches/io.github.sims-2-macos`, and start again. |
 | The game crashes | Look in `~/Games/Sims2Native/CrashReports` and the log (see [Where things go](#where-things-go)), and open an issue with them. |
 
+## Crash log
+
+The launch window's **Crash Log** setting ("Keep a crash log") is on unless you turn it off. When the game stops
+unexpectedly, a short log is saved in the data folder's `crash-logs` folder (the newest 20 are kept) and shown to you,
+with Copy, Show the file and **Send report…**. It holds the game and its build, how it ended, where it stopped, your
+macOS version and Mac model, the display options and the end of the session log. Nothing personal is collected: the
+home folder, account and computer names, drive names and network addresses are removed, and no files or game media are
+included. Nothing is sent on its own: Send report opens a GitHub issue page with the text filled in, which you read and
+submit yourself (it needs a GitHub account). With the setting off, crashes are handled as before.
+
 ## How it works
 
 `recomp/build_sims2.sh` checks the executable, removes the Steam wrapper from a copy, analyses it (109,632 functions),

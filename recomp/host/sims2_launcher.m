@@ -17,6 +17,7 @@
 #import <GameController/GameController.h>
 #import <QuartzCore/QuartzCore.h>
 #include "../runtime/edition.h"
+#include "crash_log.h"
 
 // ---------------------------------------------------------------- settings
 typedef struct { NSString *value, *label, *note; } Choice;
@@ -89,7 +90,7 @@ static NSImage *ready(NSImage *img, CGFloat maxw)
  * of settings is a tile (Display, Graphics, Detail, Camera, Updates) that opens as a panel, Back where Quit was. Once
  * Play is pressed the window stays up, Play reading STARTING…, until the game's own window is on screen. */
 @interface DSSection : NSObject
-@property NSString *title; @property NSArray<DSRow *> *rows;
+@property NSString *title; @property NSArray<DSRow *> *rows; @property NSString *caption;   /* (caption: a paragraph under the rows) */
 @property (copy) void (^activate)(void); @property (copy) NSString *(^summary)(void);
 @end
 @implementation DSSection @end
@@ -626,6 +627,10 @@ static int frames_drawn;   /* (DS_LAUNCHER_TIMING: frames a second, in the windo
             draw_text(ch[@"note"] ?: @"", book(12, YES), dim(), NSMakeRect(NSMaxX(r) - 360, r.origin.y + 38, 360, 18), NSTextAlignmentCenter, nil);
             if (k + 1 < (NSInteger)self.rows.count) { [rgb(0.55, 0.70, 1.0, 0.25) setFill]; NSRectFillUsingOperation(NSMakeRect(r.origin.x, NSMaxY(r) + 3, r.size.width, 1), NSCompositingOperationSourceOver); }
         }
+        NSString *cap = self.sections[self.open].caption;
+        if (cap.length && self.rows.count) { NSRect last = [self rowRect:(NSInteger)self.rows.count - 1];
+            [cap drawWithRect:NSMakeRect(last.origin.x, NSMaxY(last) + 22, last.size.width, 120) options:NSStringDrawingUsesLineFragmentOrigin
+                   attributes:@{NSFontAttributeName: book(14, NO), NSForegroundColorAttributeName: parchment()}]; }
     }
     [self drawButton:self.quitRect title:top ? @"QUIT" : @"BACK" code:top ? HIT_QUIT : HIT_BACK primary:NO];
     NSString *hint = self.note.length ? self.note : !top ? @"Left and right change a row  ·  up and down move  ·  Esc goes back"
@@ -971,8 +976,11 @@ int ds_launcher_run(const char *game_dir, const char *data_dir)
         for (NSArray *rows in @[gfx, det, cam]) for (DSRow *r in rows) { NSString *p = r.choices[r.index][@"props"]; if (p.length) [a addObject:p]; }
         return [a componentsJoinedByString:@";"];
     };
+    DSRow *crashRow = [DSRow new]; crashRow.title = @"Crash Log"; crashRow.choices = crashlog_choices(); crashRow.index = crashlog_pref_on(saved) ? 0 : 1;
+    DSSection *crashSec = [DSSection new]; crashSec.title = @"Crash Log"; crashSec.rows = @[crashRow]; crashSec.caption = CRASHLOG_CAPTION;
+    crashSec.summary = ^NSString * { return crashRow.index ? @"Off · No log is kept" : @"On · Nothing personal; sent only if you choose"; };
     void (^finish)(void) = ^{
-        NSMutableDictionary *d = [@{@"resolution": val(res), @"interfaceSize": val(ui), @"window": val(window), @"notch": val(notch), @"frameRate": val(fps), @"intro": val(intro), @"autosave": val(autosave)} mutableCopy];
+        NSMutableDictionary *d = [@{@"resolution": val(res), @"interfaceSize": val(ui), @"window": val(window), @"notch": val(notch), @"frameRate": val(fps), @"intro": val(intro), @"autosave": val(autosave), CRASHLOG_KEY: val(crashRow)} mutableCopy];
         for (NSArray *rows in @[gfx, det, cam]) for (DSRow *r in rows) d[r.key] = val(r);
         [d writeToFile:plistPath atomically:YES];
         apply(val(res), val(ui), val(window), val(notch), val(fps), startup(), props(), val(intro), val(autosave));
@@ -1005,7 +1013,7 @@ int ds_launcher_run(const char *game_dir, const char *data_dir)
     saves.title = @"Saves";
     updSec.title = @"Updates"; updSec.summary = ^NSString * { NSDictionary *c = upd.choices[upd.index]; return [c[@"note"] length] ? [NSString stringWithFormat:@"%@ · %@", c[@"label"], c[@"note"]] : c[@"label"]; };
     DSLaunchView *v = [[DSLaunchView alloc] initWithFrame:NSMakeRect(0, 0, 980, 660)];
-    v.top = @[window]; v.sections = @[display, graphics, detail, camera, updSec]; v.open = -1; v.hover = v.pressed = HIT_NONE; v.focus = 0;
+    v.top = @[window]; v.sections = @[display, graphics, detail, camera, updSec, crashSec]; v.open = -1; v.hover = v.pressed = HIT_NONE; v.focus = 0;
     v.note = @"Sound and the rest: in the game's own Options. Pinch or scroll to zoom.";
     __block BOOL wasBelow = below(); __block NSString *wasRes = val(res);
     v.onChange = ^{
@@ -1074,6 +1082,7 @@ int ds_launcher_run(const char *game_dir, const char *data_dir)
     if (shot) {   /* development: the window as an image, twice its size */
         const char *open = getenv("DS_LAUNCHER_OPEN");
         if (open) for (NSInteger i = 0; i < (NSInteger)v.sections.count; i++) if ([v.sections[i].title caseInsensitiveCompare:@(open)] == NSOrderedSame) { v.open = i; v.focus = 0; }
+        if (getenv("DS_LAUNCHER_PAGE")) { v.open = atoi(getenv("DS_LAUNCHER_PAGE")); v.focus = 0; }   /* a group opened */
         if (getenv("DS_LAUNCHER_FOCUS")) { v.focus = atoi(getenv("DS_LAUNCHER_FOCUS")); v.keyed = YES; }
         if (getenv("DS_LAUNCHER_STARTING")) v.starting = YES;
         v.t = getenv("DS_LAUNCHER_TIME") ? atof(getenv("DS_LAUNCHER_TIME")) : 4.0;
