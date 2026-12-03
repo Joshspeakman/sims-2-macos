@@ -5,7 +5,8 @@ The launch window's art (install.sh), written to the data folder's art/ and a co
 from Steam's store page for The Sims 2 Legacy Collection (app 3314070):
   logo.png      the game's logo, with transparency
   backdrop.jpg  the store page's background (a dim blue scene): the window's background
-  shot.jpg      the library banner (a crowd of Sims against the sky): the right of the window's banner
+  shot.jpg      the library banner (a crowd of Sims against the sky), at twice the size (3840x1240) where the store has it:
+                a slide behind the window, drawn across all of it, and the Full Screen card
   portrait.jpg  the library capsule (600x900): the framed portrait
   slide-<n>.jpg the store page's screenshots: the backdrop's slides
 With the game folder, from the player's own copy: intro-<n>.jpg, frames of the game's intro movie
@@ -17,8 +18,8 @@ import json, os, shutil, subprocess, sys, urllib.request
 FRAMES = (330, 560, 760, 940, 1130, 1330)   # the intro's frames (15 a second): the street, the helicopter, a home, the park, ...
 
 CDN = 'https://cdn.cloudflare.steamstatic.com/steam/apps/3314070/'
-ART = (('logo.png', 'logo.png', b'\x89PNG'), ('backdrop.jpg', 'page_bg_generated_v6b.jpg', b'\xff\xd8\xff'),
-       ('shot.jpg', 'library_hero.jpg', b'\xff\xd8\xff'))
+ART = (('logo.png', ('logo.png',), b'\x89PNG'), ('backdrop.jpg', ('page_bg_generated_v6b.jpg',), b'\xff\xd8\xff'),
+       ('shot.jpg', ('library_hero_2x.jpg', 'library_hero.jpg'), b'\xff\xd8\xff'))   # (the first of each the store has)
 
 def download(url, path, magic, least=8000):
     try:
@@ -31,8 +32,8 @@ def download(url, path, magic, least=8000):
 
 def main():
     out = sys.argv[1]; os.makedirs(out, exist_ok=True); got = []
-    for name, remote, magic in ART:
-        if download(CDN + remote, os.path.join(out, name), magic): got.append(name)
+    for name, remotes, magic in ART:
+        if any(download(CDN + r, os.path.join(out, name), magic) for r in remotes): got.append(name)
     if download('https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/3314070/library_600x900_2x.jpg', os.path.join(out, 'portrait.jpg'), b'\xff\xd8\xff'):
         got.append('portrait.jpg')
     try:

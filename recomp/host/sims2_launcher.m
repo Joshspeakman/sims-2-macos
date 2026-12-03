@@ -6,9 +6,9 @@
 // plumbobs rising and turning, soft lights drifting, the Sims in a rounded blue frame with a plumbob over it, the menus'
 // blue panels and a green Play; drawn at 60 fps (the still part drawn once, again only when it changes).
 // Art (<data>/art, else Contents/Resources/art; tools/sims2_art.py at install): logo.png, backdrop.jpg and shot.jpg
-// (the library banner) from the Steam store page, portrait.jpg (the library capsule), slide-<n>.jpg (the store's
-// screenshots), intro-<n>.jpg (frames of the player's own intro movie). Nothing from the game is stored in this
-// project; without the art the window writes the title.
+// (the library banner, 3840 wide: it fills the window as a slide) from the Steam store page, portrait.jpg (the library
+// capsule), slide-<n>.jpg (the store's screenshots), intro-<n>.jpg (frames of the player's own intro movie). Nothing
+// from the game is stored in this project; without the art the window writes the title.
 // Development: DS_LAUNCHER_SHOT=<png> renders the window (twice its size) and returns (DS_LAUNCHER_OPEN=<group> a group
 // opened, DS_LAUNCHER_FOCUS=<n> the keyboard focus on place n, DS_LAUNCHER_TIME=<s> the animation's clock,
 // DS_LAUNCHER_TIMING=1 what a frame costs, or in the window frames a second); DS_LAUNCHER_HOME=<folder> the
@@ -1066,7 +1066,7 @@ int ds_launcher_run(const char *game_dir, const char *data_dir)
     NSImage *logo = art(data, @"logo"); v.logo = logo ? trimmed(logo, 0) : nil;
     {   /* the slides: the intro's frames and the store's screenshots in turn, the library banner; the capsule framed */
         NSMutableArray<NSImage *> *sc = [NSMutableArray array];
-        NSImage *hero = ready(art(data, @"shot"), 1920), *bd = ready(art(data, @"backdrop"), 1600);
+        NSImage *hero = ready(art(data, @"shot"), 3840), *bd = ready(art(data, @"backdrop"), 1600);
         for (int k = 1; k <= 8; k++) {
             NSImage *i = ready(art(data, [NSString stringWithFormat:@"intro-%d", k]), 1280), *s2 = ready(art(data, [NSString stringWithFormat:@"slide-%d", k]), 1920);
             if (i) [sc addObject:i]; if (s2) [sc addObject:s2]; if (k == 2 && hero) [sc addObject:hero];
