@@ -1072,11 +1072,13 @@ static void rect_of(Surf9 *s, uint32_t g, int32_t *r) { if (g) memcpy(r, GP(g), 
 M(dv_StretchRect, 6)                                   /* (src, src rect, dst, dst rect, filter) */
     Surf9 *s = obj(ARG(1), O9_SURF), *t = obj(ARG(3), O9_SURF); if (!s || !t) RET(D3DERR_INVALIDCALL, 6);
     uint32_t *p = cmd_begin(DSR_BLT, 48); p[0] = t->id; rect_of(t, ARG(4), (int32_t *)p + 1); p[5] = s->id; rect_of(s, ARG(2), (int32_t *)p + 6); p[10] = 0; p[11] = 0; cmd_end();
+    set_rt(the_dev);                                     /* (the renderer's blit draws into its target: the device's own back) */
     t->gpu_newer = 1; RET(D3D_OK, 6);
 END
 M(dv_ColorFill, 4)                                     /* (surface, rect, color) */
     Surf9 *t = obj(ARG(1), O9_SURF); if (!t) RET(D3DERR_INVALIDCALL, 4);
     uint32_t *p = cmd_begin(DSR_BLT, 48); p[0] = t->id; rect_of(t, ARG(2), (int32_t *)p + 1); p[5] = 0; memset(p + 6, 0, 16); p[10] = 0x400; p[11] = ARG(3); cmd_end();
+    set_rt(the_dev);                                     /* (as StretchRect) */
     t->gpu_newer = 1; RET(D3D_OK, 4);
 END
 M(dv_SetRenderTarget, 3) DEV_ME                        /* (index, surface); index 0 only; the viewport becomes the whole target */
