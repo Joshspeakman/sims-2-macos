@@ -34,9 +34,13 @@ static void canon(const char *dll, const char *fn, char *out, size_t cap)
     for (; dll[k] && dll[k] != '.' && k < sizeof d - 1; k++) d[k] = (char)(dll[k] >= 'A' && dll[k] <= 'Z' ? dll[k] + 32 : dll[k]);
     d[k] = 0;
     if (!strncmp(d, "d3dx9_", 6)) strcpy(d, "d3dx9_29");     /* every D3DX9 version: one implementation (DS2 29, Fallout NV 38) */
-    if (!strcmp(d, "ws2_32")) strcpy(d, "wsock32");          /* Winsock 2 (The Sims 2): the same ordinals as WSOCK32 */
+    int ws2 = !strcmp(d, "ws2_32"); if (ws2) strcpy(d, "wsock32");   /* Winsock 2: WSOCK32's ordinals, but for three (below) */
     char f[128]; const char *s = fn; size_t j = 0;
-    if (*s == '#') { snprintf(f, sizeof f, "ord%s", s + 1); }
+    if (*s == '#') {
+        int o = atoi(s + 1);                                 /* WS2_32's 10 is ioctlsocket, 11 inet_addr, 12 inet_ntoa: */
+        if (ws2 && o >= 10 && o <= 12) snprintf(f, sizeof f, "ord%d", o == 10 ? 12 : o - 1);   /* WSOCK32's 12, 10, 11 */
+        else snprintf(f, sizeof f, "ord%s", s + 1);
+    }
     else {
         if (*s == '_' && strchr(s, '@')) s++;
         for (; *s && *s != '@' && j < sizeof f - 1; s++) f[j++] = *s;
