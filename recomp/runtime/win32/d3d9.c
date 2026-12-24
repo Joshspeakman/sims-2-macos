@@ -47,7 +47,7 @@ static Surf9 *surf_new(Dev9 *d, uint32_t w, uint32_t h, uint32_t fmt, uint32_t u
 static void surf_destroy(Surf9 *s)
 {
     if (s->pool != 2 && s->pool != 3) { uint32_t *p = cmd_begin(DSR_SURFACE_DESTROY, 4); p[0] = s->id; cmd_end(); }
-    surface_id_free(s->id); gfree_(s->mem, s->size); obj_drop(s->g); free(s);
+    surface_id_free(s->id); gfree_(s->mem, s->size); obj_drop(s->g); free(s->shadow); free(s);
 }
 /* the CPU copy's rows [y0, y1) to the GPU (converted to BGRA8, in bands that fit the command ring) */
 static void surf_upload(Surf9 *s, uint32_t y0, uint32_t y1)
@@ -63,6 +63,7 @@ static void surf_upload(Surf9 *s, uint32_t y0, uint32_t y1)
         d9_to_bgra(s->fmt, G_MEM + s->mem, s->pitch, s->w, a, b, (uint8_t *)(p + 6));
         cmd_end();
     }
+    if (s->shadow) memcpy(s->shadow + (size_t)y0 * s->pitch, G_MEM + s->mem + (size_t)y0 * s->pitch, (size_t)(y1 - y0) * s->pitch);
 }
 static void rb_log(const char *what, uint32_t w, uint32_t h, uint32_t fmt, int ok, const uint8_t *p, uint32_t pitch)
 {
@@ -78,6 +79,7 @@ static void surf_readback(Surf9 *s)                    /* GPU -> CPU copy (rende
     if (s->gpu_newer && d9_fmt_bytes(s->fmt) != 4) rb_log("lock skipped", s->w, s->h, s->fmt, 0, 0, 0);
     if (!s->gpu_newer || d9_fmt_bytes(s->fmt) != 4) return;
     int32_t r[4] = {0, 0, (int32_t)s->w, (int32_t)s->h};
+    free(s->shadow); s->shadow = 0;                     /* (the CPU copy from the GPU now: not what was last sent) */
     int ok = cmd_readback(s->id, r, G_MEM + s->mem, s->pitch, 4); rb_log("lock", s->w, s->h, s->fmt, ok, G_MEM + s->mem, s->pitch);
     if (s->fmt == 22) for (uint32_t y = 0; y < s->h; y++) for (uint32_t x = 0; x < s->w; x++) G_MEM[s->mem + y * s->pitch + 4 * x + 3] = 0xff;
     s->gpu_newer = 0;
@@ -132,12 +134,32 @@ static uint32_t surf_lock(Surf9 *s, uint32_t locked, uint32_t rect, uint32_t fla
     return D3D_OK;
 }
 static void tex_autogen(Tex9 *t, int face);
+/* the locked rows to the GPU, or only those that changed: Silent Hill 2's text locks a 550 x 544 page whole ~180 times a
+ * frame for a few glyphs (each a 1.2 MB conversion, the options screen at 25 fps). From a surface's 8th unlock on, a copy of
+ * what the GPU holds is kept and the rows that differ from it are sent; a readback, or the GPU's copy newer, drops it. */
+static void surf_upload_changed(Surf9 *s, uint32_t y0, uint32_t y1)
+{
+    if (s->gpu_newer || d9_fmt_block(s->fmt) || !d9_fmt_known(s->fmt) || d9_fmt_float(s->fmt) || s->pool == 2 || s->pool == 3 || s->kind == 2 || (s->usage & USAGE_RENDERTARGET)) {
+        free(s->shadow); s->shadow = 0; surf_upload(s, y0, y1); return;
+    }
+    if (++s->unlocks < 8 || !s->pitch) { surf_upload(s, y0, y1); return; }
+    if (!s->shadow) {                                   /* (all of it once: the GPU's copy and the shadow the same from here) */
+        if (!(s->shadow = malloc((size_t)s->pitch * s->h))) { surf_upload(s, y0, y1); return; }
+        surf_upload(s, 0, s->h); return;
+    }
+    if (y1 > s->h) y1 = s->h;
+    size_t row = (size_t)s->w * (size_t)(d9_fmt_bytes(s->fmt) ? d9_fmt_bytes(s->fmt) : 4); if (row > s->pitch) row = s->pitch;
+    const uint8_t *cpu = G_MEM + s->mem; uint32_t a = y0, b = y1;
+    while (a < b && !memcmp(cpu + (size_t)a * s->pitch, s->shadow + (size_t)a * s->pitch, row)) a++;
+    while (b > a && !memcmp(cpu + (size_t)(b - 1) * s->pitch, s->shadow + (size_t)(b - 1) * s->pitch, row)) b--;
+    if (a < b) surf_upload(s, a, b);
+}
 static uint32_t surf_unlock(Surf9 *s)
 {
     if (!s->locked) return D3DERR_INVALIDCALL;
     s->locked = 0;
     if (!(s->lflags & LOCK_READONLY)) {
-        surf_upload(s, s->ly0, s->ly1);
+        surf_upload_changed(s, s->ly0, s->ly1);
         if (s->tex && s->level == 0 && (s->tex->usage & USAGE_AUTOGENMIPMAP)) tex_autogen(s->tex, (int)s->face);
     }
     return D3D_OK;
@@ -183,7 +205,7 @@ static void tex_autogen(Tex9 *t, int face)            /* D3DUSAGE_AUTOGENMIPMAP:
             uint32_t x0 = x * 2 < w ? x * 2 : w - 1, x1 = x * 2 + 1 < w ? x * 2 + 1 : w - 1, y0 = y * 2 < h ? y * 2 : h - 1, y1 = y * 2 + 1 < h ? y * 2 + 1 : h - 1;
             nx[(y * nw + x) * 4 + k] = (uint8_t)((cur[(y0 * w + x0) * 4 + k] + cur[(y0 * w + x1) * 4 + k] + cur[(y1 * w + x0) * 4 + k] + cur[(y1 * w + x1) * 4 + k] + 2) / 4);
         }
-        Surf9 *s = t->lv[face][l]; uint32_t row = nw * 4;
+        Surf9 *s = t->lv[face][l]; uint32_t row = nw * 4; free(s->shadow); s->shadow = 0;   /* (this level's GPU copy is written here) */
         uint32_t *p = cmd_begin(DSR_SURFACE_UPLOAD, 24 + row * nh);
         p[0] = s->id; p[1] = 0; p[2] = 0; p[3] = nw; p[4] = nh; p[5] = row; memcpy(p + 6, nx, (size_t)row * nh); cmd_end();
         free(cur); cur = nx; w = nw; h = nh;
