@@ -28,11 +28,16 @@ clang -O1 -g -fobjc-arc -I recomp/third_party/mojoshader recomp/tests/mojo_metal
 cp src/renderer/shaders.metal "$OUT/"
 clang -O1 -g -I recomp/runtime -I recomp/third_party/mojoshader -c recomp/tests/ff_shader_fixture.c -o "$OUT/ff_shader_fixture.o"
 clang -O1 -g -fobjc-arc -Wl,-dead_strip recomp/tests/metal_renderer_test.m "$OUT/ff_shader_fixture.o" -framework Metal -framework Foundation -framework QuartzCore -o "$OUT/metal_renderer"
+clang -O1 -g -fobjc-arc recomp/tests/renderer_surface_test.m -framework Metal -framework Foundation -framework QuartzCore -o "$OUT/renderer_surface"
 set +e
 "$OUT/mojo_metal"
 RC=$?
 if [[ "$RC" == 0 ]]; then
   DSR_CACHE_DIR="$TMP/metal" "$OUT/metal_renderer"
+  RC=$?
+fi
+if [[ "$RC" == 0 ]]; then
+  DSR_CACHE_DIR="$TMP/metal" "$OUT/renderer_surface"
   RC=$?
 fi
 set -e

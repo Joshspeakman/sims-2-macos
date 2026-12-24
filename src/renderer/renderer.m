@@ -301,6 +301,19 @@ static void surface_create(DSRRenderer *r, const uint32_t *p, uint32_t size)
         d.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget | MTLTextureUsagePixelFormatView; d.storageMode = MTLStorageModePrivate;   // XRGB targets: alpha is never read back as destination alpha
         s->tex = [r->dev newTextureWithDescriptor:d]; s->sc = sc; float_view(s);
     }
+    if (s->tex && fmt != 3 && (kind == 1 || (size >= 40 && (p[9] & 2)))) {
+        /* A target the game draws into starts black, every mip level and cube face, not with whatever the memory held: a
+         * blur pass that draws into part of a texture filters the untouched rest in at its edge (Prince of Persia's pink
+         * line at the right and bottom of the screen). */
+        end_enc(r); NSUInteger slices = s->tex.textureType == MTLTextureTypeCube ? 6 : 1;
+        for (NSUInteger f = 0; f < slices; f++) for (NSUInteger mip = 0; mip < s->tex.mipmapLevelCount; mip++) {
+            MTLRenderPassDescriptor *cp = [MTLRenderPassDescriptor renderPassDescriptor];
+            cp.colorAttachments[0].texture = s->tex; cp.colorAttachments[0].slice = f; cp.colorAttachments[0].level = mip;
+            cp.colorAttachments[0].loadAction = MTLLoadActionClear; cp.colorAttachments[0].storeAction = MTLStoreActionStore;
+            cp.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1);
+            [[cmdbuf(r) renderCommandEncoderWithDescriptor:cp] endEncoding]; r->encoders++;
+        }
+    }
 }
 static void quad(DSRRenderer *r, uint32_t dst, const int32_t *drect, uint32_t src, const int32_t *srect, int fill, uint32_t color);
 static Surf *stage(DSRRenderer *r, uint32_t w, uint32_t h)   /* an unscaled texture at least w x h (STAGE_SURF) */

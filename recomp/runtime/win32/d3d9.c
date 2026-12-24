@@ -39,7 +39,7 @@ static Surf9 *surf_new(Dev9 *d, uint32_t w, uint32_t h, uint32_t fmt, uint32_t u
     if (pool != 2 && pool != 3) {                       /* SYSTEMMEM / SCRATCH surfaces have no GPU copy */
         uint32_t *p = cmd_begin(DSR_SURFACE_CREATE, 40);
         p[0] = s->id; p[1] = s->w; p[2] = s->h; p[3] = (uint32_t)kind; p[4] = (uint32_t)fmt_code(fmt); p[5] = parent_id; p[6] = level; p[7] = levels;
-        p[8] = face; p[9] = (tex && tex->type == O9_CUBE ? 1 : 0) | samples << 8;
+        p[8] = face; p[9] = (tex && tex->type == O9_CUBE ? 1 : 0) | (usage & USAGE_RENDERTARGET ? 2 : 0) | samples << 8;   /* 2: drawn into */
         cmd_end();
     }
     return s;
