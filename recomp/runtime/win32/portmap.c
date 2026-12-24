@@ -206,8 +206,13 @@ static int upnp_map(uint16_t port, uint32_t lan, int add)
 }
 
 /* ---- the router's public address (for showing to the player) ---- */
+static int portmap_off(void)   /* test runs (DS_TEST) and DS_NO_PORTMAP leave the router alone; DS_PORTMAP_TEST=1 tests it */
+{
+    return getenv("DS_NO_PORTMAP") || (getenv("DS_TEST") && !getenv("DS_PORTMAP_TEST"));
+}
 uint32_t portmap_public_ip(void)
 {
+    if (portmap_off()) return 0;
     pthread_mutex_lock(&pm_lock);
     if (!public_tried) {
         public_tried = 1;
@@ -258,7 +263,7 @@ static void *pm_thread(void *arg)
 }
 void portmap_open(uint16_t game_port, uint16_t enum_port)
 {
-    if (getenv("DS_NO_PORTMAP")) return;
+    if (portmap_off()) return;
     portmap_public_ip();
     pthread_mutex_lock(&pm_lock);
     if (pm.active) { pthread_mutex_unlock(&pm_lock); return; }
