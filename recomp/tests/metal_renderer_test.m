@@ -3,6 +3,7 @@
 #import "../../src/renderer/renderer.m"
 static DSRRenderer *r;
 extern char *test_ff_msl(void);
+extern void test_a8_sampled(void);
 extern void test_ff_constants(unsigned stage, int projected, float out[11][4]);
 static void projected_texture_test(id<MTLDevice> dev)
 {
@@ -162,6 +163,7 @@ int main(void)
         DSRMetalCache *bad=[[DSRMetalCache alloc] initWithDevice:dev]; assert([bad pipeline:d error:&err]);
         bad->directory=[bad->directory stringByAppendingPathComponent:@"missing/parent"];
         bad->dirty=YES; [bad save:YES]; assert([bad pipeline:d error:&err]);
+        test_a8_sampled(); puts("Textures: A8 is sampled as black with its alpha");
         puts("Metal: mip selection, anisotropy, addressing, sRGB, shader reuse and persistent/corrupt cache passed");
     }
 }
