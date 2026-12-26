@@ -77,12 +77,58 @@ static void relative_constants(id<MTLDevice> dev, int ctab)
     }
     MOJOSHADER_freeParseData(pd);
 }
+/* ps_1_4: texld (the sampler is the destination's number), a dependent read after phase, texcrd and _dw, run on the GPU */
+static void ps_1_4(id<MTLDevice> dev)
+{
+    const uint32_t code[] = {
+        0xffff0104,
+        0x42, 0x800f0000, 0xb0e40000,              // texld r0, t0
+        0x40, 0x80070001, 0xb0e40001,              // texcrd r1.xyz, t1
+        0x0000fffd,                                // phase
+        0x42, 0x800f0002, 0x80e40001,              // texld r2, r1
+        0x40, 0x80030003, 0xbaf40002,              // texcrd r3.xy, t2_dw.xyw
+        0x02, 0x800f0000, 0x80e40000, 0x80e40002,  // add r0, r0, r2
+        0x02, 0x80030000, 0x80e40000, 0x80e40003,  // add r0.xy, r0, r3
+        0x0000ffff
+    };
+    const MOJOSHADER_parseData *pd=MOJOSHADER_parse("metal","ps14",(const unsigned char *)code,sizeof code,0,0,0,0,0,0,0);
+    for (int i=0;i<pd->error_count;i++) fprintf(stderr,"%s\n",pd->errors[i].error);
+    assert(pd->error_count==0); assert(pd->sampler_count==2);
+    NSString *source=[[NSString stringWithUTF8String:pd->output] stringByAppendingString:
+        @"\nstruct VO { float4 p [[position]]; float4 a [[user(texcoord0)]]; float4 b [[user(texcoord1)]]; float4 c [[user(texcoord2)]]; };\n"
+        "vertex VO tri(uint i [[vertex_id]]) { VO o; o.p=float4(i==1?3:-1,i==2?3:-1,0,1);\n"
+        "o.a=float4(0.75,0.5,0,1); o.b=float4(0.25,0.5,9,1); o.c=float4(2,6,5,4); return o; }\n"];
+    NSError *err=nil; id<MTLLibrary> lib=[dev newLibraryWithSource:source options:nil error:&err];
+    if (!lib) NSLog(@"%@\n%@",err,source); assert(lib);
+    MTLRenderPipelineDescriptor *d=[MTLRenderPipelineDescriptor new];
+    d.vertexFunction=[lib newFunctionWithName:@"tri"]; d.fragmentFunction=[lib newFunctionWithName:@"ps14"];
+    d.colorAttachments[0].pixelFormat=MTLPixelFormatRGBA32Float;
+    id<MTLRenderPipelineState> ps=[dev newRenderPipelineStateWithDescriptor:d error:&err]; if(!ps) NSLog(@"%@",err); assert(ps);
+    MTLTextureDescriptor *td=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float width:2 height:1 mipmapped:NO];
+    td.storageMode=MTLStorageModeShared; td.usage=MTLTextureUsageShaderRead|MTLTextureUsageRenderTarget;
+    id<MTLTexture> t0=[dev newTextureWithDescriptor:td], t2=[dev newTextureWithDescriptor:td], target=[dev newTextureWithDescriptor:td];
+    const float a[8]={100,100,100,100, 1,2,3,4}, b[8]={10,20,30,40, 100,100,100,100};
+    [t0 replaceRegion:MTLRegionMake2D(0,0,2,1) mipmapLevel:0 withBytes:a bytesPerRow:32];
+    [t2 replaceRegion:MTLRegionMake2D(0,0,2,1) mipmapLevel:0 withBytes:b bytesPerRow:32];
+    id<MTLSamplerState> s=[dev newSamplerStateWithDescriptor:[MTLSamplerDescriptor new]];
+    id<MTLCommandBuffer> cb=[[dev newCommandQueue] commandBuffer]; MTLRenderPassDescriptor *pass=[MTLRenderPassDescriptor renderPassDescriptor];
+    pass.colorAttachments[0].texture=target; pass.colorAttachments[0].loadAction=MTLLoadActionClear; pass.colorAttachments[0].storeAction=MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> enc=[cb renderCommandEncoderWithDescriptor:pass]; [enc setRenderPipelineState:ps];
+    [enc setFragmentTexture:t0 atIndex:0]; [enc setFragmentTexture:t2 atIndex:2]; [enc setFragmentSamplerState:s atIndex:0]; [enc setFragmentSamplerState:s atIndex:2];
+    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3]; [enc endEncoding]; [cb commit]; [cb waitUntilCompleted];
+    assert(cb.status==MTLCommandBufferStatusCompleted);
+    float r[4]; [target getBytes:r bytesPerRow:32 fromRegion:MTLRegionMake2D(0,0,1,1) mipmapLevel:0];
+    const float want[4]={1+10+0.5f, 2+20+1.5f, 33, 44};   /* t0's second texel + t2's first + (2,6)/4 */
+    for (int j=0;j<4;j++) { if (fabsf(r[j]-want[j])>1e-4f) fprintf(stderr,"ps_1_4 component %d: %g expected %g\n%s\n",j,r[j],want[j],pd->output); assert(fabsf(r[j]-want[j])<=1e-4f); }
+    MOJOSHADER_freeParseData(pd);
+}
 int main(void)
 {
     @autoreleasepool {
         id<MTLDevice> dev=MTLCreateSystemDefaultDevice(); if(!dev) return 77;
-        relative_constants(dev,1); relative_constants(dev,0);
+        relative_constants(dev,1); relative_constants(dev,0); ps_1_4(dev);
         puts("Metal: relative constants preserve signed addressing and DEF overrides, and zero out-of-range reads with/without CTAB");
+        puts("Metal: ps_1_4 texld, dependent reads, texcrd and projected coordinates");
     }
     return 0;
 }

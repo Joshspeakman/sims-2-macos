@@ -68,10 +68,11 @@ static void add_attribute_register(Context *ctx, const RegisterType rtype,
 
 /* sims-2-macos: ps_1_1..1_3 texture registers start out holding their texture coordinates. GLSL reads those from
  * built-ins; Metal needs them declared as inputs, so every t register such a shader uses is registered as a TEXCOORD
- * attribute (the Metal profile maps it with "float4 tN = input.tN"; without this the input struct was missing). */
+ * attribute (the Metal profile maps it with "float4 tN = input.tN"; without this the input struct was missing).
+ * ps_1_4 has no dcl either: its t registers are read-only inputs (texld and texcrd sources), declared the same way. */
 static void ps1x_texcoord_input(Context *ctx, const RegisterType rt, const int regnum)
 {
-    if (rt == REG_TYPE_TEXTURE && shader_is_pixel(ctx) && !shader_version_atleast(ctx, 1, 4))
+    if (rt == REG_TYPE_TEXTURE && shader_is_pixel(ctx) && !shader_version_atleast(ctx, 2, 0))
         add_attribute_register(ctx, REG_TYPE_TEXTURE, regnum, MOJOSHADER_USAGE_TEXCOORD, regnum, 0xF, 0);
 } // ps1x_texcoord_input
 
@@ -2027,7 +2028,12 @@ static void state_TEXLD(Context *ctx)
 
     else if (shader_version_atleast(ctx, 1, 4))
     {
-        // !!! FIXME: checks for ps_1_4 version here...
+        // the sampler is the destination's number: texld r2, t0 reads s2 with t0's coordinates
+        const DestArgInfo *info = &ctx->dest_arg;
+        if (info->regtype != REG_TYPE_TEMP)
+            fail(ctx, "TEXLD dest must be a temp register");
+        else
+            add_sampler(ctx, info->regnum, TEXTURE_TYPE_2D, 0);
     } // else if
 
     else
