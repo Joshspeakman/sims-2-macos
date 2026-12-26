@@ -1710,7 +1710,39 @@ void emit_METAL_DEFI(Context *ctx)
     pop_output(ctx);
 } // emit_METAL_DEFI
 
-EMIT_METAL_OPCODE_UNIMPLEMENTED_FUNC(TEXCRD)
+// ps_1_4 texture coordinates (the source of texld and texcrd), as a float4 expression. _dz and _dw (projected
+//  coordinates) exist only on these two instructions: x and y are divided by z or w.
+static const char *make_METAL_ps14_coords(Context *ctx, char *buf, const size_t buflen)
+{
+    const SourceArgInfo *arg = &ctx->source_args[0];
+    if ((arg->src_mod == SRCMOD_DZ) || (arg->src_mod == SRCMOD_DW))
+    {
+        const char *div = (arg->src_mod == SRCMOD_DZ) ? "z" : "w";
+        char var[64]; get_METAL_srcarg_varname(ctx, 0, var, sizeof (var));
+        snprintf(buf, buflen, "float4(%s.xy / %s.%s, 1.0, 1.0)", var, var, div);
+        return buf;
+    } // if
+    return make_METAL_srcarg_string_full(ctx, 0, buf, buflen);
+} // make_METAL_ps14_coords
+
+void emit_METAL_TEXCRD(Context *ctx)
+{
+    // texcoord tN (ps_1_1 to 1_3): tN already holds its coordinates (see emit_METAL_global), clamped to 0..1
+    if (!shader_version_atleast(ctx, 1, 4))
+    {
+        char dst[64]; get_METAL_destarg_varname(ctx, dst, sizeof (dst));
+        ctx->metal_need_header_common = 1;
+        output_line(ctx, "%s = clamp(%s, float4(0.0), float4(1.0));", dst, dst);
+        return;
+    } // if
+
+    // texcrd rN, tM (ps_1_4): the coordinates themselves, not clamped
+    char src0[128]; make_METAL_ps14_coords(ctx, src0, sizeof (src0));
+    char swiz[6]; make_METAL_swizzle_string(swiz, sizeof (swiz), 0xE4, ctx->dest_arg.writemask);
+    char code[256];
+    make_METAL_destarg_assign(ctx, code, sizeof (code), "(%s)%s", src0, swiz);
+    output_line(ctx, "%s", code);
+} // emit_METAL_TEXCRD
 
 void emit_METAL_TEXKILL(Context *ctx)
 {
@@ -1753,9 +1785,18 @@ static void metal_texld(Context *ctx, const int texldd)
 
     else if (!shader_version_atleast(ctx, 2, 0))
     {
-        // ps_1_4 is different, too!
-        fail(ctx, "TEXLD == Shader Model 1.4 unimplemented.");  // !!! FIXME
-        return;
+        // ps_1_4 is different, too: texld rN, src samples sN with src's coordinates.
+        assert(!texldd);
+        const int regnum = ctx->dest_arg.regnum;
+        RegisterList *sreg = reglist_find(&ctx->samplers, REG_TYPE_SAMPLER, regnum);
+        const TextureType ttype = (TextureType) (sreg ? sreg->index : TEXTURE_TYPE_2D);
+        char sampler[64]; get_METAL_varname_in_buf(ctx, REG_TYPE_SAMPLER, regnum, sampler, sizeof (sampler));
+        char src0[128]; make_METAL_ps14_coords(ctx, src0, sizeof (src0));
+        char swiz[6]; make_METAL_swizzle_string(swiz, sizeof (swiz), 0xE4, ctx->dest_arg.writemask);
+        char code[512];
+        make_METAL_destarg_assign(ctx, code, sizeof (code), "%s_texture.sample(%s, (%s).%s)%s",
+                                  sampler, sampler, src0, (ttype == TEXTURE_TYPE_2D) ? "xy" : "xyz", swiz);
+        output_line(ctx, "%s", code);
     } // else if
 
     else
