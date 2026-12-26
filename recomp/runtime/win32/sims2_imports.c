@@ -345,7 +345,7 @@ IMPL(user32, GetMonitorInfoA)                          /* (monitor, MONITORINFO(
  * and the animated hourglass .ani) and picks one with SetCursor; Present (d3d9.c) asks w32_cursor_now for the picture
  * and draws it over the frame. Handles 0x40000 + n; system cursors are 0x30000 + IDC_* (user32.c). ---- */
 typedef struct { uint8_t *bgra; int w, h, hx, hy; } CurImg;      /* premultiplied BGRA */
-typedef struct { int used, loaded; char path[1024]; CurImg *img; int nimg, nstep, *seq, *jiffies; } Cur;
+typedef struct { int used, loaded; uint32_t id; char path[1024]; CurImg *img; int nimg, nstep, *seq, *jiffies; } Cur;
 static Cur curs[256]; static pthread_mutex_t cur_lock = PTHREAD_MUTEX_INITIALIZER;
 static int curlog(void) { static int v = -1; if (v < 0) v = getenv("W32_CURLOG") != 0; return v; }
 static uint32_t le32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
@@ -441,7 +441,7 @@ static uint32_t cur_add(const char *path, CurImg *img)
     pthread_mutex_lock(&cur_lock);
     for (int k = 0; k < 256; k++) if (curs[k].used && path && !strcmp(curs[k].path, path)) { pthread_mutex_unlock(&cur_lock); if (img) free(img->bgra), free(img); return 0x40000u + (uint32_t)k; }
     for (int k = 0; k < 256; k++) if (!curs[k].used) {
-        Cur *c = &curs[k]; memset(c, 0, sizeof *c); c->used = 1; snprintf(c->path, sizeof c->path, "%s", path ? path : "");
+        static uint32_t ids; Cur *c = &curs[k]; memset(c, 0, sizeof *c); c->used = 1; c->id = ++ids & 0xfffff; snprintf(c->path, sizeof c->path, "%s", path ? path : "");
         if (img) { c->img = img; c->nimg = 1; c->loaded = 1; }
         pthread_mutex_unlock(&cur_lock); return 0x40000u + (uint32_t)k;
     }
@@ -476,7 +476,12 @@ int w32_cursor_now(uint32_t *key, const uint8_t **bgra, int *w, int *h, int *hx,
         fr = k->seq[i];
     }
     CurImg *m = &k->img[fr];
-    *key = ((uint32_t)(k - curs) + 1) << 12 | (uint32_t)fr; *bgra = m->bgra; *w = m->w; *h = m->h; *hx = m->hx; *hy = m->hy;
+    *key = k->id << 12 | (uint32_t)fr; *bgra = m->bgra; *w = m->w; *h = m->h; *hx = m->hx; *hy = m->hy;
+    if (!k->path[0]) {                                                    /* one the game made: it may destroy it meanwhile, so a copy */
+        static _Thread_local uint8_t *mine; size_t n = 4 * (size_t)m->w * (size_t)m->h;
+        if (!mine) mine = malloc(4 * 256 * 256); if (!mine) { pthread_mutex_unlock(&cur_lock); return 0; }
+        memcpy(mine, m->bgra, n); *bgra = mine;
+    }
     pthread_mutex_unlock(&cur_lock); return 1;
 }
 static uint32_t cursor_file(const char *win)
@@ -511,8 +516,35 @@ IMPL(user32, CreateCursor)
     if (curlog()) fprintf(stderr, "cur: CreateCursor %dx%d\n", w, h);
     RET(cur_add(NULL, m), 7);
 }
-IMPL(user32, CreateIconIndirect) { RET(0x30000 + 32512, 1); }
-IMPL(user32, DestroyCursor) { RET(1, 1); }
+/* (ICONINFO: icon or cursor, hotspot x, y, mask, colour). The mask's 1 is transparent where the colour is black, else
+ * Windows' inverted pixel, drawn black; with no colour bitmap the mask is twice as high, AND over XOR. The Sims 2 makes
+ * its camera-drag arrow this way, turned to where the drag goes, a new one as it turns. */
+IMPL(user32, CreateIconIndirect)
+{
+    uint32_t *w32_bitmap_pixels(uint32_t h, int *w, int *ht); uint32_t p = ARG(0), hm = rt_r32(G_MEM, p + 12), hc = rt_r32(G_MEM, p + 16);
+    int mw = 0, mh = 0, cw = 0, ch = 0; uint32_t *mk = w32_bitmap_pixels(hm, &mw, &mh), *co = hc ? w32_bitmap_pixels(hc, &cw, &ch) : NULL;
+    int w = mw, h = co ? mh : mh / 2;
+    if (!mk || (hc && !co) || (co && (cw < w || ch < h)) || w <= 0 || h <= 0 || w > 256 || h > 256) {
+        fprintf(stderr, "w32: CreateIconIndirect: mask %dx%d, colour %dx%d: the arrow instead\n", mw, mh, cw, ch); free(mk); free(co); RET(0x30000 + 32512, 1); }
+    CurImg *m = calloc(1, sizeof *m); m->bgra = calloc((size_t)w * h, 4); m->w = w; m->h = h;
+    int hx = (int)rt_r32(G_MEM, p + 4), hy = (int)rt_r32(G_MEM, p + 8); m->hx = hx >= 0 && hx < w ? hx : 0; m->hy = hy >= 0 && hy < h ? hy : 0;
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+        uint32_t a = mk[(size_t)y * mw + x], v = co ? co[(size_t)y * cw + x] : mk[(size_t)(y + h) * mw + x]; uint8_t *q = m->bgra + 4 * ((size_t)y * w + x);
+        if (!a) { q[0] = (uint8_t)v; q[1] = (uint8_t)(v >> 8); q[2] = (uint8_t)(v >> 16); q[3] = 255; }
+        else if (v & 0xffffffu) q[3] = 255;
+    }
+    free(mk); free(co);
+    if (curlog()) fprintf(stderr, "cur: CreateIconIndirect %dx%d at %d,%d\n", w, h, m->hx, m->hy);
+    RET(cur_add(NULL, m), 1);
+}
+IMPL(user32, DestroyCursor)                            /* one the game made (those from files are shared, and stay) */
+{
+    uint32_t h = ARG(0); pthread_mutex_lock(&cur_lock);
+    if (h >= 0x40000u && h < 0x40100u && curs[h - 0x40000u].used && !curs[h - 0x40000u].path[0]) {
+        Cur *k = &curs[h - 0x40000u]; for (int i = 0; i < k->nimg; i++) free(k->img[i].bgra); free(k->img); memset(k, 0, sizeof *k);
+    }
+    pthread_mutex_unlock(&cur_lock); RET(1, 1);
+}
 IMPL(user32, GetIconInfo) { RET(0, 2); }
 IMPL(user32, GetCursorInfo)                            /* CURSORINFO: size, flags, cursor, position */
 {
@@ -533,7 +565,6 @@ IMPL(gdi32, GetClipBox)
     int32_t r[4] = {0, 0, w32_screen_w, w32_screen_h}; memcpy(GP(ARG(1)), r, 16); RET(2, 2);   /* SIMPLEREGION */
 }
 IMPL(gdi32, GetDCOrgEx) { rt_w32(G_MEM, ARG(1), 0); rt_w32(G_MEM, ARG(1) + 4, 0); RET(1, 2); }
-IMPL(gdi32, SetDIBits) { RET(0, 7); }
 
 /* ---- shell32: special folders ---- */
 IMPL(shell32, SHGetSpecialFolderLocation)              /* (window, CSIDL, *PIDL): the PIDL is the folder's path */

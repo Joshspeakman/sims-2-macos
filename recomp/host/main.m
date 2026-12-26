@@ -376,6 +376,39 @@ static void di_motion(double dx, double dy)
     int ix = (int)fx, iy = (int)fy; fx -= ix; fy -= iy;
     if (ix || iy) w32_di_mouse_move(ix, iy);
 }
+/* The game's cursor (SetCursor) in a layer of its own over the picture, moved here on the UI thread as the mouse moves. In
+ * the frame it stood still whenever the game made none (loading, a long pause); this one follows the mouse all the same,
+ * as Windows' own does, and its hourglass turns. DS_CURSOR_LAYER=0: drawn in the frame as before. */
+extern volatile int w32_cursor_host_hidden, w32_cursor_host_drawn, w32_cursor_in_frame;
+void w32_cursor_shown_pos(int *x, int *y);
+int w32_cursor_now(uint32_t *key, const uint8_t **bgra, int *w, int *h, int *hx, int *hy);
+static CALayer *cursor_layer;
+static void cursor_refresh(void)
+{
+    if (!cursor_layer) return;
+    static uint32_t drawn; static CGRect at; uint32_t key, mw, mh; const uint8_t *px; int w, h, hx, hy, x, y;
+    dsr_mode_size(&mw, &mh); CGSize v = layer.bounds.size;
+    int show = !w32_cursor_host_hidden && !w32_cursor_in_frame && mw && mh && v.width > 0 && w32_cursor_now(&key, &px, &w, &h, &hx, &hy);
+    if (!show) {
+        if (!cursor_layer.hidden) { [CATransaction begin]; [CATransaction setDisableActions:YES]; cursor_layer.hidden = YES; [CATransaction commit]; }
+        return;
+    }
+    w32_cursor_shown_pos(&x, &y);
+    double s = fmin(v.width / mw, v.height / mh), ox = (v.width - mw * s) / 2, oy = (v.height - mh * s) / 2;   /* the picture's place (aspect-fit) */
+    CGRect f = CGRectMake(ox + (x - hx) * s, v.height - oy - (y - hy + h) * s, w * s, h * s);
+    if (key == drawn && !cursor_layer.hidden && CGRectEqualToRect(f, at)) return;
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    if (key != drawn) {
+        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+        CGDataProviderRef dp = CGDataProviderCreateWithCFData((__bridge CFDataRef)[NSData dataWithBytes:px length:4u * (size_t)w * (size_t)h]);
+        CGImageRef img = CGImageCreate((size_t)w, (size_t)h, 8, 32, 4 * (size_t)w, cs, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little, dp, NULL, false, kCGRenderingIntentDefault);
+        cursor_layer.contents = (__bridge id)img; CGImageRelease(img); CGDataProviderRelease(dp); CGColorSpaceRelease(cs); drawn = key;
+    }
+    double ps = s * (win ? win.backingScaleFactor : 1);
+    cursor_layer.magnificationFilter = fabs(ps - round(ps)) < 0.01 ? kCAFilterNearest : kCAFilterLinear;
+    cursor_layer.frame = at = f; cursor_layer.hidden = NO;
+    [CATransaction commit];
+}
 @interface GameView : NSView @end
 @implementation GameView
 - (BOOL)acceptsFirstResponder { return YES; }
@@ -400,7 +433,7 @@ static void rel_motion(double gx, double gy)
     if (!dx && !dy) return;
     uint32_t mw, mh; dsr_mode_size(&mw, &mh);
     int x, y; w32_move_cursor(dx, dy, (int)mw, (int)mh, &x, &y); vcur_x = x; vcur_y = y;
-    post(0x200, mk(), pos_lp());
+    post(0x200, mk(), pos_lp()); cursor_refresh();
 }
 @implementation GameView (Drag)
 - (void)mouseDragged:(NSEvent *)e { [self moved:e]; }
@@ -514,6 +547,22 @@ static void window_created(uint32_t hwnd, int x, int y, int w, int h, uint32_t s
         if (!test_mode && !lab_mode) win.collectionBehavior |= NSWindowCollectionBehaviorMoveToActiveSpace;
         if (windowed() && !test_mode) win.contentAspectRatio = NSMakeSize(w32_screen_w, w32_screen_h);
         [win setLevel:NSNormalWindowLevel];
+        const char *cl = getenv("DS_CURSOR_LAYER");
+        if (!(cl && !atoi(cl)) && !getenv("DS_SHOT_AS_SHOWN")) {      /* (DS_SHOT_AS_SHOWN's pictures have it in the frame) */
+            cursor_layer = [CALayer layer]; cursor_layer.hidden = YES; cursor_layer.zPosition = 1; [layer addSublayer:cursor_layer];
+            w32_cursor_host_drawn = 1;
+            /* what the mouse doesn't tell: the game changing the picture or the place, the hourglass turning */
+            NSTimer *ct = [NSTimer timerWithTimeInterval:1.0 / 60 repeats:YES block:^(NSTimer *tm) { (void)tm; cursor_refresh(); }];
+            [NSRunLoop.mainRunLoop addTimer:ct forMode:NSRunLoopCommonModes];
+        }
+        if (test_mode && getenv("DS_CURSORTEST")) {                   /* made-up mouse motion, in circles, for this window only: the real mouse is not touched */
+            static double ph; NSTimer *mt = [NSTimer timerWithTimeInterval:1.0 / 60 repeats:YES block:^(NSTimer *tm) { (void)tm;
+                if (access(getenv("DS_CURSORTEST"), F_OK)) return;    /* while the file exists */
+                ph += 0.05; rel_motion(-12 * sin(ph), 12 * cos(ph));
+                static int n; if (!(++n % 15)) { int x, y; w32_get_cursor(&x, &y); fprintf(stderr, "cursortest: %.2f s cursor %d,%d layer %.0f,%.0f hidden %d done %u\n",
+                    CACurrentMediaTime(), x, y, cursor_layer.frame.origin.x, cursor_layer.frame.origin.y, cursor_layer.hidden, H->frames_done); } }];
+            [NSRunLoop.mainRunLoop addTimer:mt forMode:NSRunLoopCommonModes];
+        }
     });
 }
 static void window_changed(uint32_t hwnd, int x, int y, int w, int h, int visible)

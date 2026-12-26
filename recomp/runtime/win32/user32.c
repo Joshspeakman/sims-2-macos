@@ -525,6 +525,15 @@ IMPL(user32, GetCursorPos)
     if (input_log()) { static int n; if (n++ % 500 == 0) fprintf(stderr, "input: GetCursorPos -> %d,%d (client %d,%d, origin %d,%d)\n", x, y, x - ox, y - oy, ox, oy); }
     rt_w32(G_MEM, ARG(0), (uint32_t)x); rt_w32(G_MEM, ARG(0) + 4, (uint32_t)y); RET(1, 1);
 }
+/* Where the host shows the cursor. A game that keeps putting the cursor back (SetCursorPos, a camera drag) must not show
+ * the motion in between: for a moment after each such call it is where it was at the last Present. */
+static int shown_x, shown_y; static double pos_set_at;
+void w32_cursor_presented(void) { pthread_mutex_lock(&cursor_lock); shown_x = cursor_x; shown_y = cursor_y; pthread_mutex_unlock(&cursor_lock); }
+void w32_cursor_shown_pos(int *x, int *y)
+{
+    pthread_mutex_lock(&cursor_lock); int held = pos_set_at && now_ms() - pos_set_at < 100;
+    *x = held ? shown_x : cursor_x; *y = held ? shown_y : cursor_y; pthread_mutex_unlock(&cursor_lock);
+}
 void (*w32_host_set_cursor_pos)(int x, int y);
 IMPL(user32, SetCursorPos)
 {
@@ -532,7 +541,7 @@ IMPL(user32, SetCursorPos)
     pthread_mutex_lock(&cursor_lock);
     int dx=0,dy=0;
     if(cursor_relative && cursor_read.valid && cursor_read.epoch==cursor_epoch) { dx=cursor_x-cursor_read.x; dy=cursor_y-cursor_read.y; }
-    cursor_x=(int)ARG(0)-ox+dx; cursor_y=(int)ARG(1)-oy+dy; cursor_read.valid=0; cursor_epoch++;
+    cursor_x=(int)ARG(0)-ox+dx; cursor_y=(int)ARG(1)-oy+dy; cursor_read.valid=0; cursor_epoch++; pos_set_at=now_ms();
     pthread_mutex_unlock(&cursor_lock);
     if (w32_host_set_cursor_pos) w32_host_set_cursor_pos((int)ARG(0) - ox, (int)ARG(1) - oy);
     RET(1, 2);
@@ -554,6 +563,8 @@ static int curlog(void) { static int v = -1; if (v < 0) v = getenv("W32_CURLOG")
 static uint32_t cur_now = 0x30000u + 32512;
 uint32_t w32_cursor_handle(void) { return cur_now; }
 volatile int w32_cursor_host_hidden;                  /* the host's: the Mac's pointer is out (the game not in front) */
+volatile int w32_cursor_host_drawn;                   /* the host's: it shows the cursor itself (macOS: a layer over the picture), so Present does not */
+volatile int w32_cursor_in_frame;                     /* Present's: the game's Direct3D cursor is on, drawn into the frame instead */
 IMPL(user32, ShowCursor)
 {
     w32_cursor_visible_count += ARG(0) ? 1 : -1;
