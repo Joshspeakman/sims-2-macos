@@ -5,6 +5,48 @@
 #include <math.h>
 #include <stdio.h>
 
+/* expp's four components in vs_1_1 (2^floor, fraction, 2^x, 1), whole and one at a time, and vs_2_0's plain 2^x */
+static void expp_components(void)
+{
+    id<MTLDevice> dev=MTLCreateSystemDefaultDevice(); if (!dev) return;
+    static const float in[]={2.75f,-1.25f,0.f,5.f}; id<MTLCommandQueue> q=[dev newCommandQueue];
+    for (int vs2=0;vs2<2;vs2++) for (int whole=0;whole<2;whole++) {
+        uint32_t code[48]; int n=0, ins=vs2?0x02000000:0;
+        #define W(v) code[n++]=(uint32_t)(v)
+        W(vs2?0xfffe0200:0xfffe0101); W(ins|0x1f); W(0x80000000); W(0x900f0000);       // dcl_position v0
+        W(ins|1); W(0xc00f0000); W(0x90e40000);                                        // mov oPos,v0
+        if (whole) { W(ins|0x4e); W(0x800f0000); W(0x90ff0000); }                      // expp r0,v0.w
+        else for (int k=0;k<4;k++) { W(ins|0x4e); W(0x80000000|0x10000u<<k); W(0x90ff0000); }
+        W(ins|1); W(0xe00f0000); W(0x80e40000); W(0xffff);                             // mov oT0,r0
+        #undef W
+        const MOJOSHADER_parseData *pd=MOJOSHADER_parse("metal","fixture",(const unsigned char *)code,(unsigned)n*4,0,0,0,0,0,0,0);
+        for (int i=0;i<pd->error_count;i++) fprintf(stderr,"%s\n",pd->errors[i].error);
+        assert(pd->error_count==0);
+        /* the input is the position's w, so the point is put in the middle of the target afterwards */
+        NSString *src=[[NSString stringWithUTF8String:pd->output] stringByAppendingString:
+            @"\nfragment float4 color(fixture_Output i [[stage_in]]) { return i.oT0; }\n"];
+        src=[src stringByReplacingOccurrencesOfString:@"\treturn output;" withString:@"\toutput.oPos = float4(0,0,0,1); output.psize = 1; return output;"];
+        src=[src stringByReplacingOccurrencesOfString:@"struct fixture_Output\n{" withString:@"struct fixture_Output\n{\n\tfloat psize [[point_size]];"];
+        NSError *err=nil; id<MTLLibrary> lib=[dev newLibraryWithSource:src options:nil error:&err]; if (!lib) NSLog(@"%@\n%@",err,src); assert(lib);
+        MTLRenderPipelineDescriptor *d=[MTLRenderPipelineDescriptor new]; d.vertexFunction=[lib newFunctionWithName:@"fixture"]; d.fragmentFunction=[lib newFunctionWithName:@"color"];
+        d.colorAttachments[0].pixelFormat=MTLPixelFormatRGBA32Float; d.inputPrimitiveTopology=MTLPrimitiveTopologyClassPoint;
+        MTLVertexDescriptor *vd=[MTLVertexDescriptor vertexDescriptor]; vd.attributes[0].format=MTLVertexFormatFloat4; vd.attributes[0].bufferIndex=1; vd.layouts[1].stride=16; d.vertexDescriptor=vd;
+        id<MTLRenderPipelineState> ps=[dev newRenderPipelineStateWithDescriptor:d error:&err]; if (!ps) NSLog(@"%@",err); assert(ps);
+        MTLTextureDescriptor *td=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float width:1 height:1 mipmapped:NO]; td.storageMode=MTLStorageModeShared; td.usage=MTLTextureUsageRenderTarget;
+        id<MTLTexture> target=[dev newTextureWithDescriptor:td];
+        for (unsigned a=0;a<sizeof in/sizeof *in;a++) {
+            float v[4]={0,0,0,in[a]}, zero[64]={0}, got[4], x=in[a], e=exp2f(x), want[4]={vs2?e:exp2f(floorf(x)),vs2?e:x-floorf(x),e,vs2?e:1};
+            MTLRenderPassDescriptor *rp=[MTLRenderPassDescriptor renderPassDescriptor]; rp.colorAttachments[0].texture=target; rp.colorAttachments[0].loadAction=MTLLoadActionClear; rp.colorAttachments[0].storeAction=MTLStoreActionStore;
+            id<MTLCommandBuffer> cb=[q commandBuffer]; id<MTLRenderCommandEncoder> e2=[cb renderCommandEncoderWithDescriptor:rp];
+            [e2 setRenderPipelineState:ps]; [e2 setVertexBytes:zero length:sizeof zero atIndex:0]; [e2 setVertexBytes:v length:sizeof v atIndex:1]; [e2 drawPrimitives:MTLPrimitiveTypePoint vertexStart:0 vertexCount:1]; [e2 endEncoding];
+            [cb commit]; [cb waitUntilCompleted]; [target getBytes:got bytesPerRow:16 fromRegion:MTLRegionMake2D(0,0,1,1) mipmapLevel:0];
+            for (int c=0;c<4;c++) { if (fabsf(got[c]-want[c])>1e-3f*(1+want[c])) fprintf(stderr,"expp vs_%s whole %d of %g component %d: %g, not %g\n",vs2?"2_0":"1_1",whole,x,c,got[c],want[c]); assert(fabsf(got[c]-want[c])<=1e-3f*(1+want[c])); }
+        }
+        MOJOSHADER_freeParseData(pd);
+    }
+    puts("Metal: expp's components in vs_1_1 and vs_2_0 passed");
+}
+
 static void relative_constants(id<MTLDevice> dev, int ctab)
 {
     const uint32_t code[] = {
@@ -80,6 +122,7 @@ static void relative_constants(id<MTLDevice> dev, int ctab)
 int main(void)
 {
     @autoreleasepool {
+        expp_components();
         id<MTLDevice> dev=MTLCreateSystemDefaultDevice(); if(!dev) return 77;
         relative_constants(dev,1); relative_constants(dev,0);
         puts("Metal: relative constants preserve signed addressing and DEF overrides, and zero out-of-range reads with/without CTAB");
