@@ -2192,8 +2192,26 @@ void emit_METAL_TEXM3X3VSPEC(Context *ctx)
 
 void emit_METAL_EXPP(Context *ctx)
 {
-    // !!! FIXME: msdn's asm docs don't list this opcode, I'll have to check the driver documentation.
-    emit_METAL_EXP(ctx);  // I guess this is just partial precision EXP?
+    // sims-2-macos: in vs_1_x the components differ: 2^floor(s), the fraction of s, 2^s and 1. Shaders of that age take a
+    // sine's argument modulo a period with .y (The Sims 2's pool surface). From vs_2_0 it is a partial precision EXP.
+    if (shader_is_vertex(ctx) && !shader_version_atleast(ctx, 2, 0))
+    {
+        const int mask = ctx->dest_arg.writemask;
+        char src0[64]; make_METAL_srcarg_string_w(ctx, 0, src0, sizeof (src0));
+        char swiz[6] = "."; int n = 1;
+        char code[512];
+        if (mask & 1) swiz[n++] = 'x';
+        if (mask & 2) swiz[n++] = 'y';
+        if (mask & 4) swiz[n++] = 'z';
+        if (mask & 8) swiz[n++] = 'w';
+        swiz[n] = '\0';
+        ctx->metal_need_header_math = 1;
+        make_METAL_destarg_assign(ctx, code, sizeof (code),
+                                  "float4(exp2(floor(%s)), fract(%s), exp2(%s), 1.0)%s", src0, src0, src0, swiz);
+        output_line(ctx, "%s", code);
+        return;
+    } // if
+    emit_METAL_EXP(ctx);
 } // emit_METAL_EXPP
 
 void emit_METAL_LOGP(Context *ctx)
