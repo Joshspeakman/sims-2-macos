@@ -18,3 +18,11 @@ void test_ff_constants(unsigned stage, int projected, float out[11][4])
     ff_consts(&d, out);
     for (unsigned s = 0; s < FF_STAGES; s++) assert(out[10][s] == (float)(s == stage && projected));
 }
+void test_a8_sampled(void)              /* A8 texels reach the GPU as (0, 0, 0, a); other formats are unchanged */
+{
+    const uint8_t a8[4] = {0, 1, 128, 255}, l8[4] = {0, 1, 128, 255}; uint8_t o[16];
+    d9_to_sampled(28, a8, 4, 4, 0, 1, o);
+    for (int k = 0; k < 4; k++) assert(!o[4 * k] && !o[4 * k + 1] && !o[4 * k + 2] && o[4 * k + 3] == a8[k]);
+    d9_to_sampled(50, l8, 4, 4, 0, 1, o);
+    for (int k = 0; k < 4; k++) assert(o[4 * k] == l8[k] && o[4 * k + 1] == l8[k] && o[4 * k + 2] == l8[k] && o[4 * k + 3] == 255);
+}

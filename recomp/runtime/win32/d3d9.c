@@ -60,7 +60,7 @@ static void surf_upload(Surf9 *s, uint32_t y0, uint32_t y1)
         uint32_t b = a + band < y1 ? a + band : y1;
         uint32_t *p = cmd_begin(DSR_SURFACE_UPLOAD, 24 + row * (b - a));
         p[0] = s->id; p[1] = 0; p[2] = a; p[3] = s->w; p[4] = b - a; p[5] = row;
-        d9_to_bgra(s->fmt, G_MEM + s->mem, s->pitch, s->w, a, b, (uint8_t *)(p + 6));
+        d9_to_sampled(s->fmt, G_MEM + s->mem, s->pitch, s->w, a, b, (uint8_t *)(p + 6));
         cmd_end();
     }
     if (s->shadow) memcpy(s->shadow + (size_t)y0 * s->pitch, G_MEM + s->mem + (size_t)y0 * s->pitch, (size_t)(y1 - y0) * s->pitch);
@@ -198,7 +198,7 @@ static Tex9 *tex_new(Dev9 *d, int type, uint32_t w, uint32_t h, uint32_t dep, ui
 static void tex_autogen(Tex9 *t, int face)            /* D3DUSAGE_AUTOGENMIPMAP: the smaller levels by 2x2 averaging (BGRA8) */
 {
     Surf9 *s0 = t->lv[face][0]; uint32_t w = s0->w, h = s0->h;
-    uint8_t *cur = malloc((size_t)w * h * 4); d9_to_bgra(s0->fmt, G_MEM + s0->mem, s0->pitch, w, 0, h, cur);
+    uint8_t *cur = malloc((size_t)w * h * 4); d9_to_sampled(s0->fmt, G_MEM + s0->mem, s0->pitch, w, 0, h, cur);
     for (uint32_t l = 1; l < t->levels; l++) {
         uint32_t nw = w > 1 ? w / 2 : 1, nh = h > 1 ? h / 2 : 1; uint8_t *nx = malloc((size_t)nw * nh * 4);
         for (uint32_t y = 0; y < nh; y++) for (uint32_t x = 0; x < nw; x++) for (int k = 0; k < 4; k++) {

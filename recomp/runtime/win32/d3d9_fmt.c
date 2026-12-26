@@ -119,6 +119,13 @@ void d9_to_bgra(uint32_t f, const uint8_t *src, uint32_t pitch, uint32_t w, uint
         }
     }
 }
+/* the same rows as the GPU samples them: A8 has no colour, which Direct3D 9 samples as black (0, 0, 0, a). The Sims 2's
+ * neighbourhood tree shadows are A8 textures and were white. D3DX's own conversions keep d9_to_bgra's white. */
+void d9_to_sampled(uint32_t f, const uint8_t *src, uint32_t pitch, uint32_t w, uint32_t y0, uint32_t y1, uint8_t *dst)
+{
+    d9_to_bgra(f, src, pitch, w, y0, y1, dst);
+    if (f == F_A8) for (size_t k = 0, n = (size_t)w * (y1 - y0); k < n; k++) dst[4 * k] = dst[4 * k + 1] = dst[4 * k + 2] = 0;
+}
 /* one BGRA8 pixel (as 0xAARRGGBB) -> the game's format */
 static void put_px(uint32_t f, uint8_t *d, uint32_t v)
 {

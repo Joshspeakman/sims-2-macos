@@ -21,6 +21,7 @@ int d9_fmt_block(uint32_t f); int d9_fmt_bytes(uint32_t f); int d9_fmt_float(uin
 int d9_fmt_known(uint32_t f); int d9_fmt_depth(uint32_t f); int d9_fmt_alpha(uint32_t f);
 uint32_t d9_pitch(uint32_t f, uint32_t w); uint32_t d9_rows(uint32_t f, uint32_t h); uint32_t d9_size(uint32_t f, uint32_t w, uint32_t h);
 void d9_to_bgra(uint32_t f, const uint8_t *src, uint32_t pitch, uint32_t w, uint32_t y0, uint32_t y1, uint8_t *dst);
+void d9_to_sampled(uint32_t f, const uint8_t *src, uint32_t pitch, uint32_t w, uint32_t y0, uint32_t y1, uint8_t *dst);
 void d9_from_bgra(uint32_t f, const uint8_t *src, uint32_t w, uint32_t h, uint8_t *dst, uint32_t pitch);
 
 static int d9_log = -1;
