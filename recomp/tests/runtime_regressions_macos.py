@@ -17,7 +17,7 @@ def check(repo):
             '-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-mllvm', '-asan-globals=0',
             '-I'+str(runtime), '-I'+str(runtime/'win32'), '-I'+str(repo/'recomp/third_party/vulkan/include')]
         cases = [('vm_gap', []), ('heap_lifecycle', ['heap','vm']), ('thread_lifecycle', ['core','threads','loader','heap','vm']), ('wait_all', ['core','threads','loader','heap','vm']), ('wait_any', ['core','threads','loader','heap','vm']),
-            ('path_race',['files']), ('file_limit',['core','threads','loader','heap','vm','files']), ('winsock_ordinals',['core','threads','loader','heap','vm']), ('iface_lifecycle',['heap','vm']), ('dp8_large',['dp8proto']),
+            ('path_race',['files']), ('file_limit',['core','threads','loader','heap','vm','files']), ('cursor_make',['core','threads','loader','heap','vm','gdi32','sims2_imports']), ('winsock_ordinals',['core','threads','loader','heap','vm']), ('iface_lifecycle',['heap','vm']), ('dp8_large',['dp8proto']),
             ('message_queue',[]), ('pixel_conversion',[]), ('audio_mix',[]),
             ('vulkan_lifecycle',['vulkan_gen','heap','vm']), ('vulkan_lookup',['vulkan_gen','heap','vm'])]
         fixture=temp/'dispatch_fixture.c'
@@ -32,6 +32,7 @@ def check(repo):
             if not test.exists() or (len(sys.argv)>1 and case not in sys.argv[1:]): continue
             extra=[]
             if case=='audio_mix' and (runtime/'win32/eax_reverb.c').exists(): extra.append(str(runtime/'win32/eax_reverb.c'))
+            if case=='cursor_make': extra += ['-framework','CoreText','-framework','CoreGraphics','-framework','CoreFoundation']
             if case=='dispatch_perf': extra += [str(runtime/'rt.c'), str(fixture)]
             if case.startswith('df_frame'): extra += ['-DDF_EDITION','-DDF'+case[-1]+'_EDITION']
             exe=temp/case

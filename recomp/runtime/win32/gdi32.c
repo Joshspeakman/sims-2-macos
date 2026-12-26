@@ -271,13 +271,60 @@ IMPL(gdi32, CreateDIBSection)
 {
     uint32_t bi = ARG(1), out = ARG(3);
     int32_t w = (int32_t)rt_r32(G_MEM, bi + 4), h = (int32_t)rt_r32(G_MEM, bi + 8); uint32_t bpp = rt_r16(G_MEM, bi + 14);
-    if (w <= 0 || !h || w > 8192 || h > 8192 || h < -8192 || (bpp != 8 && bpp != 16 && bpp != 24 && bpp != 32)) { if (out) rt_w32(G_MEM, out, 0); RET(0, 6); }
+    if (w <= 0 || !h || w > 8192 || h > 8192 || h < -8192 || (bpp != 1 && bpp != 8 && bpp != 16 && bpp != 24 && bpp != 32)) { if (out) rt_w32(G_MEM, out, 0); RET(0, 6); }
     uint32_t stride = ((uint32_t)w * bpp + 31) / 32 * 4, size = stride * (uint32_t)(h < 0 ? -h : h);
     uint32_t mem = heap_alloc(w32_process_heap, 8, size); if (!mem) { if (out) rt_w32(G_MEM, out, 0); RET(0, 6); }
     GObj *o = calloc(1, sizeof *o); o->type = G_BITMAP; o->bw = w; o->bh = h < 0 ? -h : h;
     o->dib = mem; o->dib_stride = stride; o->dib_bpp = bpp; o->dib_topdown = h < 0;
     if (out) rt_w32(G_MEM, out, mem);
     RET(g_new(o), 6);
+}
+/* one pixel of a DIB row as 0x00RRGGBB (pal: the RGBQUADs of 1, 4 and 8 bits; none: a 1-bit mask, black and white) */
+static uint32_t dib_pixel(const uint8_t *row, int x, uint32_t bpp, const uint8_t *pal, uint32_t ncol)
+{
+    uint32_t i;
+    switch (bpp) {
+    case 1: i = (row[x / 8] >> (7 - x % 8)) & 1; break;
+    case 4: i = (row[x / 2] >> (x & 1 ? 0 : 4)) & 15; break;
+    case 8: i = row[x]; break;
+    case 24: return row[3 * x] | (uint32_t)row[3 * x + 1] << 8 | (uint32_t)row[3 * x + 2] << 16;
+    default: return row[4 * x] | (uint32_t)row[4 * x + 1] << 8 | (uint32_t)row[4 * x + 2] << 16;
+    }
+    if (!pal) return bpp == 1 ? (i ? 0xffffffu : 0) : i * 0x10101u;
+    return i < ncol ? pal[4 * i] | (uint32_t)pal[4 * i + 1] << 8 | (uint32_t)pal[4 * i + 2] << 16 : 0;
+}
+/* a bitmap's pixels, 0x00RRGGBB, top-down (malloc'd; NULL: not a bitmap, or 16 bits): CreateIconIndirect's */
+uint32_t *w32_bitmap_pixels(uint32_t h, int *w, int *ht)
+{
+    GObj *o = G(h, G_BITMAP); if (!o || (o->dib && o->dib_bpp == 16) || (!o->dib && !o->px)) return NULL;
+    uint32_t *p = malloc((size_t)o->bw * o->bh * 4); if (!p) return NULL;
+    for (int y = 0; y < o->bh; y++) for (int x = 0; x < o->bw; x++)
+        p[(size_t)y * o->bw + x] = o->dib ? dib_pixel((uint8_t *)GP(o->dib + (uint32_t)(o->dib_topdown ? y : o->bh - 1 - y) * o->dib_stride), x, o->dib_bpp, NULL, 0) : o->px[(size_t)y * o->bw + x];
+    *w = o->bw; *ht = o->bh; return p;
+}
+/* (dc, bitmap, first row, rows, bits, BITMAPINFO, usage): into a device bitmap or a 24- or 32-bit DIB section. The Sims 2
+ * paints its camera-drag arrow with it (8 bits, a grey palette). */
+IMPL(gdi32, SetDIBits)
+{
+    GObj *o = G(ARG(1), G_BITMAP); uint32_t start = ARG(2), lines = ARG(3), bits = ARG(4), bi = ARG(5);
+    if (!o || !bits || !bi || ARG(6)) RET(0, 7);             /* (DIB_PAL_COLORS: not done) */
+    int32_t w = (int32_t)rt_r32(G_MEM, bi + 4), h = (int32_t)rt_r32(G_MEM, bi + 8); uint32_t bpp = rt_r16(G_MEM, bi + 14), comp = rt_r32(G_MEM, bi + 16), used = rt_r32(G_MEM, bi + 32);
+    int down = h < 0; if (down) h = -h;
+    if (comp || w <= 0 || h <= 0 || w > 8192 || h > 8192 || (bpp != 1 && bpp != 4 && bpp != 8 && bpp != 24 && bpp != 32) || (o->dib && o->dib_bpp != 24 && o->dib_bpp != 32) || (!o->dib && !o->px)) {
+        fprintf(stderr, "w32: SetDIBits %dx%d %u bpp, compression %u: not supported\n", w, h, bpp, comp); RET(0, 7); }
+    uint32_t ncol = bpp <= 8 ? (used && used < 1u << bpp ? used : 1u << bpp) : 0, stride = ((uint32_t)w * bpp + 31) / 32 * 4, done = 0;
+    const uint8_t *pal = GP(bi + rt_r32(G_MEM, bi));
+    for (uint32_t k = 0; k < lines && start + k < (uint32_t)h; k++, done++) {
+        int y = down ? (int)(start + k) : h - 1 - (int)(start + k); if (y >= o->bh) continue;
+        const uint8_t *row = GP(bits + k * stride);
+        for (int x = 0; x < w && x < o->bw; x++) {
+            uint32_t v = dib_pixel(row, x, bpp, pal, ncol);
+            if (!o->dib) { o->px[(size_t)y * o->bw + x] = v; continue; }
+            uint8_t *d = (uint8_t *)GP(o->dib + (uint32_t)(o->dib_topdown ? y : o->bh - 1 - y) * o->dib_stride) + (size_t)x * (o->dib_bpp / 8);
+            d[0] = (uint8_t)v; d[1] = (uint8_t)(v >> 8); d[2] = (uint8_t)(v >> 16); if (o->dib_bpp == 32) d[3] = 0;
+        }
+    }
+    RET(done, 7);
 }
 /* (object, size, buffer): BITMAP (24 bytes), DIBSECTION (84) for a DIB section */
 IMPL(gdi32, GetObjectA)

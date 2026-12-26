@@ -1429,7 +1429,8 @@ static void win32_cursor(void)
 {
     extern volatile int w32_cursor_host_hidden; void w32_get_cursor(int *x, int *y);
     static uint32_t sent; static int shown; uint32_t key; const uint8_t *px; int w, h, hx, hy, x, y;
-    if (w32_cursor_host_hidden || !w32_cursor_now(&key, &px, &w, &h, &hx, &hy)) {
+    extern volatile int w32_cursor_host_drawn; void w32_cursor_presented(void); w32_cursor_presented();
+    if (w32_cursor_host_hidden || w32_cursor_host_drawn || !w32_cursor_now(&key, &px, &w, &h, &hx, &hy)) {
         if (shown) { uint32_t *p = cmd_begin(DSR_CURSOR, 12); p[0] = p[1] = p[2] = 0; cmd_end(); shown = 0; }
         return;
     }
@@ -1441,7 +1442,8 @@ static void win32_cursor(void)
 }
 static void cursor_overlay(Dev9 *d)
 {
-    if (!d->cursor_show || !d->cursor) { win32_cursor(); return; }
+    extern volatile int w32_cursor_in_frame; w32_cursor_in_frame = d->cursor_show && d->cursor;
+    if (!w32_cursor_in_frame) { win32_cursor(); return; }
     int32_t x = d->cursor_x - d->cursor_hx, y = d->cursor_y - d->cursor_hy, w = (int32_t)d->cursor_w, h = (int32_t)d->cursor_h;
     int32_t x0 = x < 0 ? -x : 0, y0 = y < 0 ? -y : 0, x1 = x + w > (int32_t)d->back->w ? (int32_t)d->back->w - x : w, y1 = y + h > (int32_t)d->back->h ? (int32_t)d->back->h - y : h;
     if (x1 <= x0 || y1 <= y0) return;
